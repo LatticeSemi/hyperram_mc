@@ -17,12 +17,45 @@ transcript
 **/sim/*.log
 work/
 
-# Keep prebuilt libraries in sim/ (required for simulation)
-# These should NOT be ignored:
-# !sim/pmi/**
-# !sim/lfmxo5/**
-# !sim/uaplatform/**
-# !sim/bht_ini.bin
+# Code coverage outputs (sim.do COVER 1)
+**/sim/cov.ucdb
+**/sim/cov_*.txt
+**/sim/cov_html/
+
+# Library mappings that sim.do makes for tb_all
+**/sim/modelsim.ini
+
+# The C driver as sim.do builds it for tb_tests/tb_all, and vlog's DPI header
+**/sim/hbmc_dpi.so
+**/sim/dpi_header.h
+
+# sim.py's settings for its last run
+**/sim/_sim_py.do
+
+# sim.py's ipgen test: generated IPs, logs and IP copies, replaced each run
+**/sim/ipgen_test/
+
+# sim.py's tb_top sweep: one sim.do run directory per configuration, replaced each run
+**/sim/tb_top_run/
+
+# Questa's scratch waveform files. Named wlft<random> with NO extension, so the
+# *.wlf rule above does not reach them. Spelled out rather than globbed as wlf*
+# so that a real .wlf a user deliberately keeps is still matched by name.
+**/sim/wlft*
+
+# Questa's Tcl stack trace, written to the run directory whenever the console
+# loses stdout (a closed pipe when a -c run is piped through head or the terminal
+# goes away). Diagnostic only; never an input to anything.
+**/sim/vish_stacktrace.vstf
+
+# NO PREBUILT LIBRARIES IN sim/ ANY MORE. sim/pmi/, sim/lfmxo5/ and
+# sim/uaplatform/ used to be kept here and carried a note saying simulation
+# required them. It did not: sim.do resolves every library from $LIB_DIR, the
+# Radiant install's cae_library/simulation/libs. The only thing that ever
+# linked the local copies was the D6 example design's qsim.do, so they moved to
+# misc/backup/ with the rest of that flow. Note the name collision that made
+# this look otherwise -- sim.do can set SIM_LIBS {lfmxo5 pmi_work}, but those
+# are library NAMES under $LIB_DIR, not these directories.
 
 # Synthesis and implementation outputs
 **/syn/output/
@@ -49,10 +82,44 @@ example_design/**/*.tcl
 example_design/**/*.ini
 example_design/**/*.rdf
 example_design/**/*.bin
+example_design/**/*radiant_project*
+
+# example_design/hyperram_soc (the LFMXO5-65T board SoC) keeps its recipe: the
+# Propel create and SGE scripts, the DGE apply wrapper, the build script, the
+# PAR strategy with its iteration and hold settings, and the design record.
+!example_design/hyperram_soc/hyperram_soc_create.tcl
+!example_design/hyperram_soc/hyperram_soc_dge_apply.tcl
+!example_design/hyperram_soc/hyperram_soc_sge.tcl
+!example_design/hyperram_soc/hyperram_soc_rtos_build.tcl
+!example_design/hyperram_soc/hyperram_soc_add_sources.tcl
+!example_design/hyperram_soc/hyperram_soc1.sty
+!example_design/hyperram_soc/design_plan.html
+# Propel and Radiant session and build caches, logs and firmware objects.
+example_design/hyperram_soc/.lattice/
+example_design/hyperram_soc/.propel_builds/
+example_design/hyperram_soc/.propel_sessions/
+example_design/hyperram_soc/.radiant_builds/
+example_design/hyperram_soc/*_tcr.dir/
+example_design/hyperram_soc/**/.impl/
+example_design/hyperram_soc/**/.lib/
+example_design/hyperram_soc/**/sbx.lock
+example_design/hyperram_soc/*.log
+example_design/hyperram_soc/firmware/Debug/*.o
+example_design/hyperram_soc/firmware/Debug/*.d
+example_design/hyperram_soc/firmware/Debug/src/
 
 # Ignore all impl_1/ contents (including XML, logs, etc.) except PDC constraint files
 example_design/**/impl_1/**
 !example_design/**/impl_1/*.pdc
+
+# Radiant's own .impl/ output directory -- project summary, tcl history, .trc.dir.
+# Named with a leading dot and so DISTINCT from the impl_1/ rule above, whose
+# .pdc files stay tracked. Spelled out rather than globbed as impl* for exactly
+# that reason.
+example_design/**/.impl/
+
+# Radiant's HDL parse cache beside the IP plugin. Regenerated on every parse.
+plugin/.hdlParseResult
 
 # Verilator artifacts
 verilated*
@@ -91,3 +158,12 @@ Thumbs.db
 *.tar.gz
 *.zip
 
+
+# scripts/ipk_standard_api.sh's output. With no --out it packages beside
+# itself, the way softip-ddr3_mc's does, so both of these land in scripts/:
+#   the .ipk itself, and Temp/, the staging tree it is built from.
+# Narrow on purpose -- *.ipk alone would also hide a package someone
+# deliberately checked in elsewhere, and Temp/ alone would match any
+# directory of that name anywhere in the tree.
+scripts/*.ipk
+scripts/Temp/

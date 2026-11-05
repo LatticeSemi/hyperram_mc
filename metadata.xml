@@ -5,7 +5,7 @@
         <lsccip:library>ip</lsccip:library>
         <lsccip:name>hyperram_mc</lsccip:name>
         <lsccip:display_name>HyperRAM Memory Controller</lsccip:display_name>
-        <lsccip:version>1.0.2</lsccip:version>
+        <lsccip:version>1.1.0</lsccip:version>
         <lsccip:category>Solution_IPs</lsccip:category>
         <lsccip:keywords>BusType_AXI-Lite, BusType_AXI</lsccip:keywords>
         <lsccip:type>cacheable</lsccip:type>
@@ -16,26 +16,65 @@
         </lsccip:supported_products>
         <lsccip:supported_platforms>
             <lsccip:supported_platform name="esi" />
+            <lsccip:supported_platform name="radiant" />
         </lsccip:supported_platforms>
     </lsccip:general>
     <lsccip:settings>
+        <!-- Memory geometry: two x8 devices, one x8 device, or one x16
+             HyperRAM 3.0 device. The two settings depend on each other: two
+             devices must both be x8, and an x16 device must be the only one;
+             either setting's DRC reports the other combination. -->
         <lsccip:setting id="HYPERRAM_NUM"
                         type="param"
                         value_type="int"
                         conn_mod="hyperram_mc"
-                        title="Number of Hyperram"
+                        title="Number of HyperRAM Devices"
                         default="2"
                         options="[1, 2]"
-                        editable="False"
-                        group1="General"
+                        drc="check_dq_hyperram(DQ_IO_NUM, HYPERRAM_NUM)"
+                        group1="Memory"
          />
-        <lsccip:setting id="ONE_RANK_EN"
+        <lsccip:setting id="DQ_IO_NUM"
                         type="param"
-                        value_type="bool"
+                        value_type="int"
                         conn_mod="hyperram_mc"
-                        title="Use multiple Hyperram chips as 1 rank"
-                        default="True"
-                        group1="General"
+                        title="DQ Width per Device"
+                        default="8"
+                        options="[('x8', 8), ('x16 (HyperRAM 3.0)', 16)]"
+                        drc="check_dq_hyperram(DQ_IO_NUM, HYPERRAM_NUM)"
+                        group1="Memory"
+         />
+        <lsccip:setting id="RWDS_IO_NUM"
+                        type="param" value_type="int" conn_mod="hyperram_mc"
+                        title="INFO: RWDS pads"
+                        default="2" value_expr="2 if (DQ_IO_NUM == 16) else HYPERRAM_NUM"
+                        editable="False" hidden="True"
+                        group1="Memory"
+         />
+        <!-- Density of each device. The total, HYPERRAM_NUM x density, sizes
+             the AXI4 address ports and the data memory map; the controller
+             addresses at most 64 MB (512 Mbit) in all. -->
+        <lsccip:setting id="HYPERRAM_DENSITY"
+                        type="param" value_type="int" conn_mod="hyperram_mc"
+                        title="Density per Device"
+                        default="64"
+                        options="density_options(HYPERRAM_NUM)"
+                        drc="check_density(HYPERRAM_NUM, HYPERRAM_DENSITY)"
+                        group1="Memory"
+         />
+        <lsccip:setting id="AXI_ADDR_WIDTH"
+                        type="param" value_type="int" conn_mod="hyperram_mc"
+                        title="AXI4 Address Width"
+                        default="24" value_expr="axi_addr_width(HYPERRAM_NUM, HYPERRAM_DENSITY)"
+                        editable="False"
+                        group1="Memory"
+         />
+        <lsccip:setting id="MEM_MAP_SIZE"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Memory map size"
+                        default="16777216" value_expr="HYPERRAM_NUM * HYPERRAM_DENSITY * 131072"
+                        editable="False" hidden="True"
+                        group1="Memory"
          />
         <lsccip:setting id="ID_W"
                         type="param"
@@ -56,33 +95,393 @@
                         group1="General"
                         group2="Timing Parameters"
          />
+        <!-- The HyperBus clock the integrator supplies on hyperbus_clk_i,
+             rounded down. It sets the shortest legal initial latency and the
+             tCSM burst segment length. -->
+        <lsccip:setting id="HYPERBUS_CLOCK_MHZ"
+                        type="param"
+                        value_type="int"
+                        conn_mod="hyperram_mc"
+                        title="HyperBus Clock Frequency (MHZ)"
+                        default="200"
+                        value_range="(50, hb_clock_max(FAMILY))"
+                        group1="General"
+                        group2="Timing Parameters"
+         />
+        <!-- At least 15 (150 us, the HyperRAM tVCS). MTR_EXT.TVCS holds the
+             wait as SYSBUS_CLOCK_MHZ x TVCS_10US x 10 clk_i cycles in 16 bits,
+             so the most it takes follows the system clock. -->
         <lsccip:setting id="TVCS_10US"
                         type="param"
                         value_type="int"
                         conn_mod="hyperram_mc"
                         title="power-up reset time (10us based)"
                         default="15"
+                        value_range="(15, tvcs_max(SYSBUS_CLOCK_MHZ))"
                         group1="General"
                         group2="Timing Parameters"
          />
+        <!-- CR0[7:4] code, shown in clocks. Follows the HyperBus clock to the
+             shortest the HyperRAM speed-grade table allows; a longer one may
+             be chosen. -->
         <lsccip:setting id="INITIAL_LATENCY"
                         type="param"
                         value_type="int"
                         conn_mod="hyperram_mc"
-                        title="INITIAL LATENCY"
-                        default="0"
-                        value_range="(0, 2)"
+                        title="Initial Latency"
+                        default="2"
+                        value_expr="initial_latency_min(HYPERBUS_CLOCK_MHZ)"
+                        options="initial_latency_options(HYPERBUS_CLOCK_MHZ)"
+                        drc="check_initial_latency(HYPERBUS_CLOCK_MHZ, INITIAL_LATENCY)"
+                        editable="True"
                         group1="General"
                         group2="Timing Parameters"
          />
-        <lsccip:setting id="DELAY_HALF_CYCLE"
+        <!-- Holds the read-capture window open one HyperBus clock longer after
+             CS# rises, for a board whose read data arrives late (long tCKD
+             plus input delay). -->
+        <lsccip:setting id="RD_WINDOW_EXTEND"
                         type="param"
                         value_type="bool"
                         conn_mod="hyperram_mc"
-                        title="DELAY HALF CYCLE"
+                        title="Extend Read Capture Window"
                         default="False"
                         group1="General"
                         group2="Timing Parameters"
+         />
+        <lsccip:setting id="FAMILY"
+                        type="param"
+                        value_type="string"
+                        conn_mod="hyperram_mc"
+                        title="Device Architecture"
+                        default="LIFCL"
+                        value_expr="runtime_info.device_info.architecture(1)"
+                        hidden="True"
+                        group1="General"
+         />
+        <!-- J+ parts (device name ending in P) carry the PLLD primitive in
+             place of PLL/PLLA. This is a verilog_macro, not a param: the
+             choice is made by `ifdef in eval/pll_core_200m.v, because PLLD
+             does not exist in Radiant 2025.2 and the text must not be
+             compiled at all on an older release. Derived from the device, so
+             it is hidden and not editable. -->
+        <lsccip:setting id="IS_JP_DEVICE"
+                        type="verilog_macro"
+                        value_type="bool"
+                        conn_mod="hyperram_mc"
+                        value_expr="check_is_jp_device()"
+                        editable="False"
+                        hidden="True"
+                        group1="General"
+         />
+        <!-- Read training: the tap controllers, the TTAP, TSTAT, TLINE, TWIN
+             and TOBS registers and the drift interrupt. Without it every
+             read-delay line holds its default tap and those registers answer
+             SLVERR. -->
+        <lsccip:setting id="RD_TRAINING_EN"
+                        type="param" value_type="bool" conn_mod="hyperram_mc"
+                        title="Enable Read Training"
+                        default="True"
+                        group1="Read Delay"
+         />
+        <!-- The tap every read-delay line loads after reset. Its range is the
+             family's: 0..511 on Avant; 0..63 on Nexus, where the line loads its
+             fine cell. -->
+        <lsccip:setting id="DEFAULT_TAP"
+                        type="param" value_type="int" conn_mod="hyperram_mc"
+                        title="Default Read Delay Tap"
+                        default="48" value_range="(0, default_tap_max(FAMILY))"
+                        editable="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Default read delay tap (string form for DEL_VALUE)"
+                        default="48" value_expr="str(DEFAULT_TAP)"
+                        editable="False"
+                        group1="Read Delay"
+         />
+        <!-- Per-line default taps. Off, every line takes Default Read Delay
+             Tap. On, each line takes its own. Lane 0 is device 0, or DQ[7:0]
+             and RWDS0 of an x16 device; lane 1 is device 1, or DQ[15:8] and
+             RWDS1 of an x16 device, and does not exist with one x8 device. -->
+        <lsccip:setting id="PER_LINE_TAPS"
+                        type="input" value_type="bool" conn_mod="hyperram_mc"
+                        title="Per-line Default Taps"
+                        default="False"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="TAP_L0_D0"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 0 DQ0 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS" hidden="not PER_LINE_TAPS"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L0_D1"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 0 DQ1 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS" hidden="not PER_LINE_TAPS"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L0_D2"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 0 DQ2 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS" hidden="not PER_LINE_TAPS"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L0_D3"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 0 DQ3 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS" hidden="not PER_LINE_TAPS"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L0_D4"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 0 DQ4 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS" hidden="not PER_LINE_TAPS"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L0_D5"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 0 DQ5 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS" hidden="not PER_LINE_TAPS"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L0_D6"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 0 DQ6 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS" hidden="not PER_LINE_TAPS"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L0_D7"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 0 DQ7 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS" hidden="not PER_LINE_TAPS"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L0_RWDS"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 0 RWDS Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS" hidden="not PER_LINE_TAPS"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L1_D0"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 1 DQ0 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS and not (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)" hidden="not PER_LINE_TAPS or (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L1_D1"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 1 DQ1 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS and not (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)" hidden="not PER_LINE_TAPS or (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L1_D2"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 1 DQ2 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS and not (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)" hidden="not PER_LINE_TAPS or (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L1_D3"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 1 DQ3 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS and not (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)" hidden="not PER_LINE_TAPS or (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L1_D4"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 1 DQ4 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS and not (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)" hidden="not PER_LINE_TAPS or (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L1_D5"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 1 DQ5 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS and not (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)" hidden="not PER_LINE_TAPS or (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L1_D6"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 1 DQ6 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS and not (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)" hidden="not PER_LINE_TAPS or (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L1_D7"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 1 DQ7 Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS and not (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)" hidden="not PER_LINE_TAPS or (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <lsccip:setting id="TAP_L1_RWDS"
+                        type="input" value_type="int" conn_mod="hyperram_mc"
+                        title="Lane 1 RWDS Default Tap"
+                        default="48" value_expr="DEFAULT_TAP"
+                        value_range="(0, default_tap_max(FAMILY))"
+                        editable="PER_LINE_TAPS and not (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)" hidden="not PER_LINE_TAPS or (HYPERRAM_NUM == 1 and DQ_IO_NUM == 8)"
+                        group1="Read Delay" group2="Per-line Default Taps"
+         />
+        <!-- What each line's delay cell loads, as DEL_VALUE text: its own tap
+             with Per-line Default Taps on, Default Read Delay Tap otherwise. -->
+        <lsccip:setting id="DEFAULT_TAP_L0_D0_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 0 DQ0 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L0_D0, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L0_D1_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 0 DQ1 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L0_D1, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L0_D2_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 0 DQ2 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L0_D2, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L0_D3_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 0 DQ3 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L0_D3, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L0_D4_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 0 DQ4 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L0_D4, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L0_D5_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 0 DQ5 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L0_D5, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L0_D6_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 0 DQ6 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L0_D6, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L0_D7_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 0 DQ7 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L0_D7, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L0_RWDS_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 0 RWDS default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L0_RWDS, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L1_D0_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 1 DQ0 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L1_D0, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L1_D1_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 1 DQ1 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L1_D1, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L1_D2_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 1 DQ2 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L1_D2, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L1_D3_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 1 DQ3 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L1_D3, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L1_D4_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 1 DQ4 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L1_D4, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L1_D5_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 1 DQ5 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L1_D5, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L1_D6_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 1 DQ6 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L1_D6, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L1_D7_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 1 DQ7 default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L1_D7, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
+         />
+        <lsccip:setting id="DEFAULT_TAP_L1_RWDS_STR"
+                        type="param" value_type="string" conn_mod="hyperram_mc"
+                        title="INFO: Lane 1 RWDS default tap (DEL_VALUE text)"
+                        default="48" value_expr="line_tap_str(PER_LINE_TAPS, TAP_L1_RWDS, DEFAULT_TAP)"
+                        editable="False" hidden="True"
+                        group1="Read Delay"
          />
     </lsccip:settings>
     <lsccip:ports>
@@ -98,86 +497,55 @@
                      conn_port="rst_n"
                      port_type="reset"
          />
+        <!-- HyperBus clock, 0 deg. This IP contains no PLL: drive this and
+             hyperbus_clk270_i from the SAME external PLL, and hold rst_n low
+             until that PLL has locked. -->
         <lsccip:port name="hyperbus_clk_i"
                      dir="in"
                      conn_mod="hyperram_mc"
                      conn_port="hyperbus_clk_i"
                      port_type="clock"
          />
-        <lsccip:port name="hyperbus_clk_m0_o"
+        <!-- HyperBus clock, 270 deg, same frequency and same PLL as
+             hyperbus_clk_i. Clocks the CK/CK# output pair only. -->
+        <lsccip:port name="hyperbus_clk270_i"
+                     dir="in"
+                     conn_mod="hyperram_mc"
+                     conn_port="hyperbus_clk270_i"
+                     port_type="clock"
+         />
+        <!-- HyperBus pins, as the RTL top declares them. One CK, CK#, CS# and
+             RESET# per device; DQ is 8 bits per x8 device or 16 for an x16
+             device; RWDS is one per x8 device, or two (RWDS0, RWDS1) for x16. -->
+        <lsccip:port name="hyperbus_clk_o"
                      dir="out"
                      conn_mod="hyperram_mc"
-                     range="(0,0)"
-                     conn_port="hyperbus_clk_o"
-                     conn_range="(0,0)"
+                     range="(HYPERRAM_NUM-1,0)"
          />
-        <lsccip:port name="hyperbus_csn_m0_o"
+        <lsccip:port name="hyperbus_clkn_o"
                      dir="out"
                      conn_mod="hyperram_mc"
-                     range="(0,0)"
-                     conn_port="hyperbus_csn_o"
-                     conn_range="(0,0)"
+                     range="(HYPERRAM_NUM-1,0)"
          />
-        <lsccip:port name="hyperbus_resetn_m0_o"
+        <lsccip:port name="hyperbus_csn_o"
                      dir="out"
                      conn_mod="hyperram_mc"
-                     range="(0,0)"
-                     conn_port="hyperbus_resetn_o"
-                     conn_range="(0,0)"
+                     range="(HYPERRAM_NUM-1,0)"
          />
-        <lsccip:port name="hyperbus_rwds_m0_io"
+        <lsccip:port name="hyperbus_resetn_o"
+                     dir="out"
+                     conn_mod="hyperram_mc"
+                     range="(HYPERRAM_NUM-1,0)"
+         />
+        <lsccip:port name="hyperbus_rwds_io"
                      dir="inout"
                      conn_mod="hyperram_mc"
-                     range="(0,0)"
-                     conn_port="hyperbus_rwds_io"
-                     conn_range="(0,0)"
+                     range="(RWDS_IO_NUM-1,0)"
          />
-        <lsccip:port name="hyperbus_dq_m0_io"
+        <lsccip:port name="hyperbus_dq_io"
                      dir="inout"
                      conn_mod="hyperram_mc"
-                     range="(7,0)"
-                     conn_port="hyperbus_dq_io"
-                     conn_range="(7,0)"
-         />
-        <lsccip:port name="hyperbus_clk_m1_o"
-                     dir="out"
-                     conn_mod="hyperram_mc"
-                     range="(0,0)"
-                     conn_port="hyperbus_clk_o"
-                     conn_range="(1,1)"
-                     dangling="HYPERRAM_NUM == 1"
-         />
-        <lsccip:port name="hyperbus_csn_m1_o"
-                     dir="out"
-                     conn_mod="hyperram_mc"
-                     range="(0,0)"
-                     conn_port="hyperbus_csn_o"
-                     conn_range="(1,1)"
-                     dangling="HYPERRAM_NUM == 1"
-         />
-        <lsccip:port name="hyperbus_resetn_m1_o"
-                     dir="out"
-                     conn_mod="hyperram_mc"
-                     range="(0,0)"
-                     conn_port="hyperbus_resetn_o"
-                     conn_range="(1,1)"
-                     dangling="HYPERRAM_NUM == 1"
-         />
-        <lsccip:port name="hyperbus_rwds_m1_io"
-                     dir="inout"
-                     conn_mod="hyperram_mc"
-                     range="(0,0)"
-                     conn_port="hyperbus_rwds_io"
-                     conn_range="(1,1)"
-                     dangling="HYPERRAM_NUM == 1"
-         />
-        <lsccip:port name="hyperbus_dq_m1_io"
-                     dir="inout"
-                     conn_mod="hyperram_mc"
-                     range="(7,0)"
-                     conn_port="hyperbus_dq_io"
-                     conn_range="(15,8)"
-                     dangling="HYPERRAM_NUM == 1"
+                     range="(HYPERRAM_NUM*DQ_IO_NUM-1,0)"
          />
         <lsccip:port name="intr_o"
                      dir="out"
@@ -298,7 +666,7 @@
         <lsccip:port name="s_axi_awaddr"
                      dir="in"
                      conn_mod="hyperram_mc"
-                     range="(31,0)"
+                     range="(AXI_ADDR_WIDTH-1,0)"
                      bus_interface="AXI_DATA_S00"
          />
         <lsccip:port name="s_axi_awlen"
@@ -410,7 +778,7 @@
         <lsccip:port name="s_axi_araddr"
                      dir="in"
                      conn_mod="hyperram_mc"
-                     range="(31,0)"
+                     range="(AXI_ADDR_WIDTH-1,0)"
                      bus_interface="AXI_DATA_S00"
          />
         <lsccip:port name="s_axi_arlen"
@@ -522,30 +890,9 @@
                      conn_mod="hyperram_mc"
                      bus_interface="AXI_DATA_S00"
          />
-        <lsccip:port name="hyperbus_clkn_m0_o"
-                     dir="out"
-                     conn_mod="hyperram_mc"
-                     range="(0,0)"
-                     conn_port="hyperbus_clkn_o"
-                     conn_range="(0,0)"
-         />
-        <lsccip:port name="hyperbus_clkn_m1_o"
-                     dir="out"
-                     conn_mod="hyperram_mc"
-                     range="(0,0)"
-                     conn_port="hyperbus_clkn_o"
-                     conn_range="(1,1)"
-                     dangling="HYPERRAM_NUM == 1"
-         />
-        <lsccip:port name="hyperbus_clk270_i"
-                     dir="in"
-                     conn_mod="hyperram_mc"
-                     conn_port="hyperbus_clk270_i"
-                     port_type="clock"
-         />
     </lsccip:ports>
     <lsccip:outFileConfigs>
-        <lsccip:fileConfig name="wrapper" rtl_seq="hyperram_mc.v;axi2local.v;axil_if.v;hyperbus_controller.v;phy_jedi.v;sync_non_rst.v" />
+        <lsccip:fileConfig name="wrapper" rtl_seq="hyperram_mc.v;axi2local.v;axil_if.v;hyperbus_controller.v;hb_fifo.v;hyperbus_phy.v;hb_prim.v;hb_idelay.v;hb_tap_ctl.v;hb_rwds_obs.v;lscc_sync.sv;lscc_reset_async.sv" />
     </lsccip:outFileConfigs>
     <xi:include parse="xml" href="bus_interface.xml" />
     <xi:include parse="xml" href="memory_map.xml" />

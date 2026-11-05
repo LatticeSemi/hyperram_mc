@@ -1,0 +1,339 @@
+# -----------------------------------------------------------------------------
+#   Copyright (c) 2025 by Lattice Semiconductor Corporation
+#   ALL RIGHTS RESERVED
+#   Subject to Lattice's Software License Agreement
+# -----------------------------------------------------------------------------
+# eval_top constraints -- MachXO5-NX-65T Development Board (J10NX)
+# Device: LFMXO5-65T-8BBG484C
+#
+# GEOMETRY. This file is for the board's HyperRAM, which is ONE x16 device:
+#     HYPERRAM_NUM = 1   DQ_IO_NUM = 16   -> RWDS_IO_NUM = 2
+# so the ports it constrains are hyperbus_dq_io[15:0], hyperbus_rwds_io[1:0]
+# and single-bit hyperbus_clk_o/clkn_o/csn_o/resetn_o. A dual-x8 or single-x8
+# build has different port widths and needs a different file. Note that
+# sim/tb_top/ defaults to dual-x8, which is NOT what the board is.
+#
+# PIN SOURCE. Every location below was taken from the board user guide,
+# FPGA-EB-02079-0.80, and cross-checked against the two existing PDCs:
+#   - HyperRAM        Table 8.1, "HyperRAM Controller Interconnections"
+#   - 125 MHz clock   Table in section 7 (125M_OSC, F17, X5, LVCMOS33) and
+#                     the guide's own constraint listing
+#   - LEDs, buttons   the guide's LED table and push-button listing
+# All three sources agree. The J10 reference design's README.md
+# (example_design/J10_HyperRam, not released) does NOT -- it
+# gives ref_clk = AF12 and CK = Y21, which contradicts the board guide and is
+# wrong. The guide and the PDCs win.
+#
+# NAMING. The guide calls the two push-buttons SW2 (D6) and SW4 (C5), and the
+# two DIP switches DIPSW1 (T19) and DIPSW2 (T20). Other derived PDCs label
+# these SW1/SW2 and call T19/T20 a PMOD; the pins are the same but the names
+# are not the board's. The guide's names are used here.
+# =============================================================================
+
+# =============================================================================
+# Clocks
+# =============================================================================
+# 125 MHz oscillator X5 on F17, BANK3, VCCIO3 = 3.3 V.
+create_clock -name {ref_clk_i} -period 8 [get_ports ref_clk_i]
+
+# The PLL's three outputs -- CLKOP 125 MHz, CLKOS 200 MHz at 0 deg and CLKOS2
+# 200 MHz at 270 deg -- are DERIVED clocks and are deliberately NOT declared
+# here. Radiant propagates them from the PLL once the reference above is
+# declared, which is what both reference PDCs rely on: the SoC PDC declares
+# only its input clock, and the J10 PDC's create_generated_clock lines for
+# these three are commented out.
+#
+# If a timing report ever shows the PLL outputs unconstrained, the
+# declarations belong here, against this hierarchy:
+#
+#   set pll u_pll/u_hb_pll/g_nexus/u_pll_nexus/lscc_pll_inst/gen_no_refclk_mon.u_PLL.PLL_inst
+#   create_generated_clock -name {clk_sys} -source [get_pins $pll/REFCK] \
+#       -divide_by 1 [get_pins $pll/CLKOP]
+#   create_generated_clock -name {hyperbus_clk} -source [get_pins $pll/REFCK] \
+#       -divide_by 5 -multiply_by 8 [get_pins $pll/CLKOS]
+#   create_generated_clock -name {hyperbus_clk270} -source [get_pins $pll/REFCK] \
+#       -divide_by 5 -multiply_by 8 -edge_shift {3.75 3.75 3.75} [get_pins $pll/CLKOS2]
+#
+# The 5/8 ratio and the 3.75 ns shift are specific to 125 MHz in and 200 MHz
+# out. eval/hb_pll.v computes the dividers from its frequency parameters, so a
+# different HYPERBUS_CLOCK_MHZ changes them: at 150 MHz the VCO is 1500 and the
+# ratio is 10/12, and the 270 deg shift becomes 5.0 ns. This file does not
+# follow the parameters -- PDC is static text -- so it is correct for the
+# 125/200 build and must be revisited for any other.
+#
+# The g_nexus element in that path is the family branch in hb_pll; an Avant
+# build takes g_avant/u_pll_avant and a PLLC whose pin names differ.
+
+# =============================================================================
+# I/O locations -- clock and control
+# =============================================================================
+ldc_set_location -site {F17} [get_ports ref_clk_i]       ;# 125M_OSC, X5
+
+# Push buttons, both active-low and debounced in eval_top.
+ldc_set_location -site {D6}  [get_ports rst_n_i]         ;# SW2, reset
+ldc_set_location -site {D5}  [get_ports tg_start_i]      ;# SW4, start / re-run
+ldc_set_location -site {W5}  [get_ports train_start_i]   ;# SW1, run a tap sweep
+
+# Traffic-generator mode select, on the DIP switches.
+#   00 linear   01 wrap (refused, SLVERR)   10 random   11 data_mask
+ldc_set_location -site {T19} [get_ports {tg_mode_i[0]}]  ;# DIPSW1
+ldc_set_location -site {T20} [get_ports {tg_mode_i[1]}]  ;# DIPSW2
+
+# =============================================================================
+# I/O locations -- status LEDs
+# =============================================================================
+# All active-low: the eval design drives 0 to light an LED.
+ldc_set_location -site {E20} [get_ports tg_done_o]       ;# LED_0  green
+ldc_set_location -site {E21} [get_ports tg_pass_o]       ;# LED_1  green
+ldc_set_location -site {A15} [get_ports tg_error_o]      ;# LED_17 RED
+ldc_set_location -site {A21} [get_ports led_rst_n]       ;# LED_7  green
+ldc_set_location -site {D18} [get_ports tg_dev_id0_o]    ;# LED_5  green
+ldc_set_location -site {B20} [get_ports tg_dev_id1_o]    ;# LED_6  green
+ldc_set_location -site {D19} [get_ports tg_hearbeat_o]   ;# LED_4  green
+
+# Tap training. Yellow, so they read as a different class from the green
+# traffic-generator result and the red error.
+#   train_done_o  on  = a sweep finished
+#   train_pass_o  on  = it found a window at least MIN_WIDTH wide, and centred
+#                       the tap in it. Off with done on = no usable window.
+# These describe the TRAINING only. The green/red LEDs above are cleared when a
+# sweep starts and are held off for its duration, so they stay blank until the
+# next run started with SW4 rather than latching the sweep's own mixed results.
+ldc_set_location -site {C18} [get_ports train_done_o]    ;# LED_8  D14 yellow
+ldc_set_location -site {A20} [get_ports train_pass_o]    ;# LED_9  D15 yellow
+
+# =============================================================================
+# I/O locations -- HyperRAM (BANK5, VCCIO5 = 1.8 V)
+# =============================================================================
+ldc_set_location -site {AB16} [get_ports {hyperbus_clk_o[0]}]     ;# HR_CK
+ldc_set_location -site {AA16} [get_ports {hyperbus_clkn_o[0]}]    ;# HR_CKN
+ldc_set_location -site {Y20}  [get_ports {hyperbus_csn_o[0]}]     ;# HR_CSN
+ldc_set_location -site {AA20} [get_ports {hyperbus_resetn_o[0]}]  ;# HR_RSTN
+
+# RWDS: [0] is the lower byte's strobe, [1] the upper byte's.
+ldc_set_location -site {Y21}  [get_ports {hyperbus_rwds_io[0]}]   ;# HR_RW0
+ldc_set_location -site {W21}  [get_ports {hyperbus_rwds_io[1]}]   ;# HR_RW1
+
+ldc_set_location -site {W17}  [get_ports {hyperbus_dq_io[0]}]     ;# HR_DQ0
+ldc_set_location -site {AA22} [get_ports {hyperbus_dq_io[1]}]     ;# HR_DQ1
+ldc_set_location -site {V15}  [get_ports {hyperbus_dq_io[2]}]     ;# HR_DQ2
+ldc_set_location -site {W16}  [get_ports {hyperbus_dq_io[3]}]     ;# HR_DQ3
+ldc_set_location -site {V17}  [get_ports {hyperbus_dq_io[4]}]     ;# HR_DQ4
+ldc_set_location -site {Y18}  [get_ports {hyperbus_dq_io[5]}]     ;# HR_DQ5
+ldc_set_location -site {W18}  [get_ports {hyperbus_dq_io[6]}]     ;# HR_DQ6
+ldc_set_location -site {W22}  [get_ports {hyperbus_dq_io[7]}]     ;# HR_DQ7
+ldc_set_location -site {Y19}  [get_ports {hyperbus_dq_io[8]}]     ;# HR_DQ8
+ldc_set_location -site {V19}  [get_ports {hyperbus_dq_io[9]}]     ;# HR_DQ9
+ldc_set_location -site {AB15} [get_ports {hyperbus_dq_io[10]}]    ;# HR_DQ10
+ldc_set_location -site {V20}  [get_ports {hyperbus_dq_io[11]}]    ;# HR_DQ11
+ldc_set_location -site {AA21} [get_ports {hyperbus_dq_io[12]}]    ;# HR_DQ12
+ldc_set_location -site {V18}  [get_ports {hyperbus_dq_io[13]}]    ;# HR_DQ13
+ldc_set_location -site {AA15} [get_ports {hyperbus_dq_io[14]}]    ;# HR_DQ14
+ldc_set_location -site {V22}  [get_ports {hyperbus_dq_io[15]}]    ;# HR_DQ15
+
+# =============================================================================
+# I/O standards
+# =============================================================================
+ldc_set_port -iobuf {IO_TYPE=LVCMOS33}              [get_ports ref_clk_i]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS33 PULLMODE=UP}  [get_ports rst_n_i]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS33 PULLMODE=UP}  [get_ports tg_start_i]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS33 PULLMODE=UP}  [get_ports {tg_mode_i[*]}]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS33 PULLMODE=UP}  [get_ports train_start_i]
+
+ldc_set_port -iobuf {IO_TYPE=LVCMOS33}              [get_ports tg_done_o]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS33}              [get_ports tg_pass_o]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS33}              [get_ports tg_error_o]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS33}              [get_ports led_rst_n]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS33}              [get_ports tg_dev_id0_o]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS33}              [get_ports tg_dev_id1_o]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS33}              [get_ports tg_hearbeat_o]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS33}              [get_ports train_done_o]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS33}              [get_ports train_pass_o]
+
+# HyperRAM: BANK5 at 1.8 V, fast slew, 12 mA. RWDS is pulled up because it is
+# bidirectional and floats while neither side drives it.
+ldc_set_port -iobuf {IO_TYPE=LVCMOS18H SLEWRATE=FAST DRIVE=12}             [get_ports {hyperbus_clk_o[*]}]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS18H SLEWRATE=FAST DRIVE=12}             [get_ports {hyperbus_clkn_o[*]}]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS18H SLEWRATE=FAST DRIVE=12}             [get_ports {hyperbus_csn_o[*]}]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS18H SLEWRATE=FAST DRIVE=12}             [get_ports {hyperbus_resetn_o[*]}]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS18H SLEWRATE=FAST PULLMODE=UP DRIVE=12} [get_ports {hyperbus_rwds_io[*]}]
+ldc_set_port -iobuf {IO_TYPE=LVCMOS18H SLEWRATE=FAST DRIVE=12}             [get_ports {hyperbus_dq_io[*]}]
+
+# =============================================================================
+# Clock-domain relationship
+# =============================================================================
+# The IP ships NO constraints file. hyperram_mc's own PDC has been removed, and
+# its exceptions now live in this file (see the section below) -- so this is the
+# whole timing story for the eval design, with nothing inherited.
+#
+# Radiant AUTO-INFERS the three PLL clocks -- clk_sys, hyperbus_clk and
+# hyperbus_clk270 -- from the PLL in eval_top, and names them exactly that. The
+# post-PAR timing report shows it generating:
+#
+#   create_generated_clock -name {hyperbus_clk}    ... -multiply_by 8 -divide_by 5 ... /CLKOS
+#   create_generated_clock -name {hyperbus_clk270} ... -multiply_by 8 -divide_by 5 ... /CLKOS2
+#
+# both at 5.000 ns / 200 MHz, with clk_sys at 8.000 ns / 125 MHz. This file does
+# not redeclare them; it only groups them.
+#
+# WHY THIS IS NEEDED. Without it the timer treats clk_sys and the HyperBus
+# domain as related, picks the closest edge pair it can find between 125 MHz and
+# 200 MHz -- 1.000 ns apart -- and reports failures across every dual-clock FIFO
+# flag. Measured: 24 setup endpoints at -2.803 ns and 9 hold endpoints, every one
+# an EMPTYI or FULLI pin on the TX and RX FIFOs. The crossings themselves are
+# safe: they go through the FIFOs' gray-coded pointers and two-flop
+# synchronisers, not through raw logic.
+#
+# The two HyperBus phases are NOT asynchronous to each other and share a group:
+# they come from one PLL, their 3.750 ns relationship is what the CK-to-DQ
+# timing rests on, and the report shows that crossing passing with +1.359 ns.
+#
+# IF THIS EVER FAILS WITH "No clock matched 'clk_sys'", the cause is almost
+# certainly that eval_top is not the synthesis top. A build whose top module was
+# the bare IP core produced exactly that error, because the core has no PLL and
+# therefore none of these clocks exist. Check the top module before changing
+# this constraint -- an earlier revision removed it on that false evidence.
+set_clock_groups -asynchronous \
+    -group [get_clocks clk_sys] \
+    -group [get_clocks {hyperbus_clk hyperbus_clk270}]
+
+# =============================================================================
+# IP clock-domain-crossing exceptions
+# =============================================================================
+# Moved here from constraints/hyperram_mc.pdc, which has been removed. These
+# describe paths inside hyperram_mc that must not be timed; without them the
+# tool picks the tightest edge pair it can find across the FIFOs and the
+# synchronisers and reports failures that are not real.
+#
+# READ THIS BEFORE TRUSTING ANY OF IT. Only the reset-synchroniser group below
+# actually matches the netlist. The rest are kept for their intent, not their
+# effect -- Synplify joins generate scopes with a DOT, so the netlist holds
+# _LIFCL.fifo16K.FIFO16K_MODE_inst and g_train.u_sync_busy, which a
+# */FIFO16K_MODE_inst/... or */u_sync_busy/... pattern never reaches; and the
+# fabric-FIFO flag names do not exist at all under HARD_IP. That was open issue
+# 19 in sim/KNOWN_ISSUES.md. Unconstrained, the FIFOs' pointer-reset pins fail
+# hold on 8 endpoints. Fixing the patterns is a real task, deferred
+# deliberately ("functional behaviour first"), and it needs a Radiant run to
+# confirm -- do not assume a dot-joined rewrite works without one.
+
+# -- Synchroniser exceptions: REMOVED, none yet written to replace them ------
+# Every synchroniser moved to lscc_iplib (lscc_sync, lscc_reset_async), so the
+# exceptions that stood here are gone. They named regA/regB -- the flops of
+# hb_rst_sync and sync_non_rst, the two hand-written modules this IP no longer
+# has -- so after the move they matched nothing. Deleting them is deliberate:
+# a pattern that silently stops matching leaves a real crossing unconstrained
+# while still reading as constrained, which is worse than an empty section.
+#
+# NOTHING REPLACES THEM YET. Until it does, these crossings are unconstrained:
+#   every lscc_sync       first flop takes a signal from another clock
+#   every lscc_reset_async  asynchronous assert, plus the stage-to-stage hop
+# The library carries syn_preserve and CDC_Register attributes of its own, so
+# the flops will not be merged away, but the timing engine is still being
+# asked to close paths that are not meant to be closed. Expect them in the
+# report, and write the new exceptions against the real netlist names rather
+# than against guesses -- see the issue 19 note above for why that matters.
+
+# -- Unverified. Intent preserved; may match nothing (issue 19). -------------
+# Delay-line CFLAG: a status flag read through a synchroniser, never a
+# cycle-accurate path.
+set_false_path -from [get_pins -hierarchical */CFLAG]
+
+# clk_i -> hyperbus_clk_i data crossings. Two values cross without a
+# synchroniser of their own, each because it is already settled when the far
+# side looks at it:
+#
+#   latency          rtl/hyperbus_controller.v:327, written on clk_i at :310.
+#                    It feeds the combinational rd_win_start (:1816), compared
+#                    against dq_valid_cnt on hyperbus_clk_i at :1890. It is
+#                    configuration -- set from CR0 during init, then constant.
+#
+#   rx_trans_size    :977, written on clk_i at :1042. Loaded into rx_cap_left
+#                    (:1604) on hyperbus_clk_i at :1935, and ONLY on tx_req_ev
+#                    -- the toggle synchroniser that hands the transaction
+#                    over -- so the value has long since settled.
+#
+# Left unconstrained these are timed as ordinary paths between clocks the tool
+# cannot relate, which is how they show up as hold failures.
+#
+# 5 ns, not the 8 ns used on the board this came from: 8 was that design's
+# HyperBus period at 125 MHz. Ours is 200 MHz, so 5 ns is our worst case -- the
+# SHORTEST period in the design, and the destination clock for both paths. A
+# lower HYPERBUS_CLOCK_MHZ only makes 5 conservative, never wrong. This is a
+# bound, not an exemption: the data must still cross in one destination cycle.
+set_max_delay -from [get_pins -hierarchical */latency*/Q] -to [get_pins -hierarchical */dq_valid_cnt*/DF] -datapath_only 5
+set_max_delay -from [get_pins -hierarchical */latency*/Q] -to [get_pins -hierarchical */latency_gate*/DF] -datapath_only 5
+set_max_delay -from [get_pins -hierarchical */rx_trans_size*/Q] -to [get_pins -hierarchical */rx_cap_left*/DF] -datapath_only 5
+
+# eval_top's system reset is an lscc_reset_async now (u_sys_rst_sync). Its
+# exceptions went with the rest; see the removed-synchroniser note above.
+
+# -- Matches today, and these are the ones that mattered ---------------------
+# Hard-FIFO flag crossings. The netlist path is
+#   ..._HARD_IP.u_fifo/..._LIFCL.fifo16K.FIFO16K_MODE_inst/EMPTYI
+# so the pattern needs */*.FIFO16K_MODE_inst -- DOT-joined -- to reach it. The
+# */FIFO16K_MODE_inst/... form the IP's own PDC used matches nothing, which is
+# open issue 19. These two are the ones the timing report actually failed on.
+set_false_path -from [get_pins -hierarchical */*.FIFO16K_MODE_inst/EMPTY] -to [get_pins -hierarchical */*.FIFO16K_MODE_inst/EMPTYI]
+set_false_path -from [get_pins -hierarchical */*.FIFO16K_MODE_inst/FULL]  -to [get_pins -hierarchical */*.FIFO16K_MODE_inst/FULLI]
+set_false_path -from [get_pins -hierarchical */*.FIFO16K_MODE_inst/ALMOSTEMPTY]
+set_false_path -from [get_pins -hierarchical */*.FIFO16K_MODE_inst/ALMOSTFULL]
+set_false_path -to   [get_pins -hierarchical */*.FIFO16K_MODE_inst/RPRST]
+set_false_path -to   [get_pins -hierarchical */*.FIFO16K_MODE_inst/RSTW]
+
+# -- Does NOT match today (issue 19). Intent preserved; effect is nil. --------
+# Fabric-FIFO flag registers -- these names exist only in a fabric FIFO build.
+set_false_path -to [get_pins -hierarchical *empty_r*/LSR]
+set_false_path -to [get_pins -hierarchical *empty_sync_r*/LSR]
+set_false_path -to [get_pins -hierarchical *aempty_r*/LSR]
+set_false_path -to [get_pins -hierarchical *aempty_sync_r*/LSR]
+set_false_path -to [get_pins -hierarchical *full_r*/LSR]
+set_false_path -to [get_pins -hierarchical *full_sync_r*/LSR]
+set_false_path -to [get_pins -hierarchical *afull_r*/LSR]
+set_false_path -to [get_pins -hierarchical *afull_sync_r*/LSR]
+
+# Status crossings the host polls through two-flop synchronisers are
+# lscc_sync instances now. Their four per-instance exceptions went with the
+# rest; see the removed-synchroniser note above.
+
+# =============================================================================
+# PCB skew -- NOT constrained here, and set_max_skew is not the way
+# =============================================================================
+# An earlier revision carried three set_max_skew lines across from the SoC
+# reference PDC. Radiant rejected them, and rightly: set_max_skew is NOT a
+# Lattice command. It does not appear anywhere in FPGA-AN-02059 (the Radiant
+# timing and physical constraints reference), which lists set_max_delay /
+# set_min_delay, set_false_path, set_multicycle_path, set_clock_groups,
+# set_input_delay / set_output_delay and the ldc_* physical commands, and
+# nothing named set_max_skew. It is a Vivado command that appears to have been
+# carried into the reference PDC by habit.
+#
+# The Radiant way to budget what those lines were reaching for -- DQ and RWDS
+# launched against CK -- is set_output_delay against the CK generated clock,
+# with set_input_delay for the return path. The board's own measured skew is
+# tiny (about 2.6 ps across DQ0-7 with RWDS0, 2.0 ps across DQ8-15 with RWDS1),
+# so this is about telling the timer the external budget, not about policing
+# the router.
+#
+# Deliberately left undone rather than guessed: the numbers need the HyperRAM's
+# tDSV/tIS/tIH and the board's flight times, and a wrong set_output_delay is
+# worse than none -- it closes timing against a fiction.
+
+# =============================================================================
+# Ports deliberately left unplaced
+# =============================================================================
+# eval_top declares these, and this file does not place them -- neither does
+# the J10 PDC it derives from:
+#
+#   tg_base_addr_i[31:0]   tg_burst_len_i[15:0]   48 inputs
+#   dbg_axi_*                                      9 outputs
+#
+# The two traffic-generator arguments are simulation-only: with SIM = 0, which
+# is what a hardware build uses, eval_top takes the board-strapped constants
+# instead and these inputs drive nothing. The dbg_axi_* outputs are handshake
+# probes for waveform viewing.
+#
+# Radiant will place all 57 wherever it likes. That is harmless on a 484-ball
+# package but it is not deliberate, and if any of those balls is needed for
+# something else the build will have taken it first. Removing the ports from
+# eval_top for a hardware build, or pinning them to a scratch bank here, are
+# both better than leaving it to the placer.

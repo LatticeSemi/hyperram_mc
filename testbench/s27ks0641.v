@@ -1,3 +1,8 @@
+// -----------------------------------------------------------------------------
+//   Copyright (c) 2025 by Lattice Semiconductor Corporation
+//   ALL RIGHTS RESERVED
+//   Subject to Lattice's Software License Agreement
+// -----------------------------------------------------------------------------
 ///////////////////////////////////////////////////////////////////////////////
 //  File name : s27ks0641.v
 ///////////////////////////////////////////////////////////////////////////////
@@ -95,8 +100,8 @@ module s27ks0641
         $display("");
         $display("To obtain the actual model:");
         $display("");
-        $display("  1. Visit: https://www.infineon.com/cms/en/product/gated-document/");
-        $display("            s27kl0641-s27ks0641-verilog-8ac78c8c7d0d8da4017d0f6349a14f68/");
+        $display("  1. Visit: https://www.infineon.com/gated/infineon-s27kl0641-s27ks0641-");
+        $display("            verilog-simulationmodels-en_2a2bc13c-621c-436e-ab1b-e58c9bdb449c/");
         $display("");
         $display("  2. Log in or create a free myInfineon account");
         $display("");

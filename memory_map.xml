@@ -14,11 +14,11 @@
     <lsccip:memoryMap>
         <lsccip:name>hyperram_mc_data_mem_map</lsccip:name>
         <lsccip:displayName>hyperram_mc_data_mem_map</lsccip:displayName>
-        <lsccip:description>Hyperram Controller control path memory map</lsccip:description>
+        <lsccip:description>Hyperram Controller data path memory map: the HyperRAM attached</lsccip:description>
         <lsccip:addressBlock>
             <lsccip:name>FC_Registers</lsccip:name>
             <lsccip:baseAddress>0</lsccip:baseAddress>
-            <lsccip:range>16777216</lsccip:range>
+            <lsccip:range>MEM_MAP_SIZE</lsccip:range>
             <lsccip:width>32</lsccip:width>
         </lsccip:addressBlock>
     </lsccip:memoryMap>

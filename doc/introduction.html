@@ -11,6 +11,98 @@
   <H2>Devices Supported</H2>
   <P>LIFCL, LFD2NX, LFCPNX, LFMXO5</P>
 
+  <H2>Timing Configuration Notes</H2>
+
+  <H3>tACC — Initial Access Time (HyperRAM 3.0, max 35 ns)</H3>
+  <P>
+    The <CODE>INITIAL_LATENCY</CODE> module parameter (and its corresponding <CODE>mtr_latency</CODE> register
+    field, MTR[3:0]) must be set high enough so that the initial-latency clock count satisfies the 35 ns
+    tACC limit.  The actual number of HyperBus clocks delivered before the first data beat is
+    <CODE>mtr_latency + 5</CODE> (matching CR0[7:4] encoding: 0000 → 5 clocks, 0001 → 6, 0010 → 7, …).
+    The controller always programs CR0 for fixed 2× latency, so each access incurs
+    <CODE>2 × (mtr_latency + 5)</CODE> latency clocks.
+  </P>
+  <TABLE border="1" cellpadding="6" cellspacing="0">
+    <TR>
+      <TH>Clock frequency</TH>
+      <TH>Min cycles for 35 ns tACC</TH>
+      <TH>Required INITIAL_LATENCY / mtr_latency</TH>
+      <TH>CR0[7:4] written</TH>
+      <TH>Note</TH>
+    </TR>
+    <TR>
+      <TD>100 MHz (10 ns/cycle)</TD>
+      <TD>4 cycles = 40 ns</TD>
+      <TD>0 (yields 5 clocks = 50 ns &gt; 35 ns)</TD>
+      <TD>0000</TD>
+      <TD>OK with mtr_latency = 0</TD>
+    </TR>
+    <TR>
+      <TD>150 MHz (6.67 ns/cycle)</TD>
+      <TD>6 cycles = 40 ns</TD>
+      <TD>1 (yields 6 clocks = 40 ns &gt; 35 ns)</TD>
+      <TD>0001</TD>
+      <TD>Set mtr_latency = 1; mtr_latency = 0 gives 33 ns — violates spec</TD>
+    </TR>
+    <TR>
+      <TD>200 MHz (5 ns/cycle)</TD>
+      <TD>7 cycles = 35 ns</TD>
+      <TD>2 (yields 7 clocks = 35 ns = limit)</TD>
+      <TD>0010</TD>
+      <TD><B>Zero margin.</B>  Verify PCB trace timing.  mtr_latency &lt; 2 violates spec.</TD>
+    </TR>
+    <TR>
+      <TD>166 MHz (6.02 ns/cycle)</TD>
+      <TD>6 cycles = 36 ns</TD>
+      <TD>1 (yields 6 clocks = 36 ns &gt; 35 ns)</TD>
+      <TD>0001</TD>
+      <TD>OK with mtr_latency = 1</TD>
+    </TR>
+  </TABLE>
+
+  <H3>tRWR — Read-to-Write Recovery (min 35 ns)</H3>
+  <P>
+    The controller enforces tRWR automatically via the <CODE>ST_CTRL_D_RWR_WAIT</CODE> FSM state.
+    After every read transaction, CS# is held high for exactly
+    <CODE>ceil(35 × SYSBUS_CLOCK_MHZ / 1000)</CODE> <CODE>clk_i</CODE> cycles before the next
+    transaction is issued.  This value is computed at elaboration time from the
+    <CODE>SYSBUS_CLOCK_MHZ</CODE> parameter; no runtime register configuration is required.
+  </P>
+
+  <H3>tCSM — CS# Maximum LOW Time</H3>
+  <P>
+    The controller caps burst length at the maximum safe word count for the configured clock
+    frequency and temperature grade.  The cap is set in <CODE>ST_CTRL_5_CMD_PREPARE</CODE> based on
+    <CODE>SYSBUS_CLOCK_MHZ</CODE> and the <CODE>mtr_ext_tcsm[0]</CODE> register bit:
+  </P>
+  <TABLE border="1" cellpadding="6" cellspacing="0">
+    <TR>
+      <TH>mtr_ext_tcsm[0]</TH>
+      <TH>Temperature grade</TH>
+      <TH>tCSM limit</TH>
+      <TH>Max words @ 150 MHz (32-bit)</TH>
+      <TH>Max words @ 150 MHz (single-x8)</TH>
+    </TR>
+    <TR>
+      <TD>0 (default)</TD>
+      <TD>Commercial / 85 °C</TD>
+      <TD>4 µs</TD>
+      <TD>600 words</TD>
+      <TD>300 words</TD>
+    </TR>
+    <TR>
+      <TD>1</TD>
+      <TD>Industrial / 105 °C</TD>
+      <TD>1 µs</TD>
+      <TD>150 words</TD>
+      <TD>75 words</TD>
+    </TR>
+  </TABLE>
+  <P>
+    Software should write MTR_EXT[8] (= <CODE>mtr_ext_tcsm[0]</CODE>) to 1 for designs operating
+    above 85 °C to ensure the 1 µs limit is respected.
+  </P>
+
   <H2>References</H2>
   <UL>
     <LI>
